@@ -10,7 +10,7 @@
 //  .key-confirmed          — confirmed state flag
 //  .key-unconfirmed        — unconfirmed state flag
 
-const CHROMATIC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+import { CHROMATIC, chromaticIndex } from "../key-formatter";
 
 // Minor → relative major
 const RELATIVE_MAJOR: Record<string, string> = {
@@ -142,7 +142,7 @@ export class KeyControl {
 
     const commit = () => {
       const parsed = this.parseKeyDisplay(input.value.trim());
-      if (CHROMATIC.includes(parsed.key)) {
+      if (chromaticIndex(parsed.key) !== -1) {
         this.state.key = parsed.key;
         this.state.scale = parsed.scale;
         this.refresh();
@@ -161,7 +161,7 @@ export class KeyControl {
   }
 
   private shiftSemitone(delta: number) {
-    const idx = CHROMATIC.indexOf(this.state.key);
+    const idx = chromaticIndex(this.state.key);
     if (idx === -1) return;
     const newIdx = (idx + delta + 12) % 12;
     this.state.key = CHROMATIC[newIdx];

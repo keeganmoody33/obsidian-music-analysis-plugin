@@ -6,6 +6,7 @@ import { decodeToMonoFloat32 } from "../src/audio-decoder";
 import { createMockExtractor } from "./mocks/essentia";
 import { sha256 } from "../src/sha256";
 import { injectFrontmatter } from "../src/yaml-injector";
+import { chromaticIndex, parseDetectedKey } from "../src/key-formatter";
 
 describe("Slice 1: decode → analyze pipeline", () => {
   it("decodeToMonoFloat32 throws if OfflineAudioContext unavailable", async () => {
@@ -78,6 +79,13 @@ describe("Slice 1: tempo analysis", () => {
 });
 
 describe("Slice 1: key detection (edma profile)", () => {
+  it("uses the same semitone position for flat and sharp spellings", () => {
+    const { key, scale, relativeKey } = parseDetectedKey("Ebm / F#");
+    expect(scale).toBe("minor");
+    expect(relativeKey).toBe("F#");
+    expect(chromaticIndex(key)).toBe(chromaticIndex("D#"));
+  });
+
   it("returns key with scale and confidence", async () => {
     const extractor = createMockExtractor({ key: "D", scale: "minor", strength: 0.7 });
     const mono = new Float32Array(100).fill(0.5);

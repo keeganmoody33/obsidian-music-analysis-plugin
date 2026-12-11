@@ -12,6 +12,16 @@ export interface KeyResult {
   confidence: number;    // 0.0–1.0
 }
 
+export const CHROMATIC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+
+const FLAT_TO_SHARP: Record<string, string> = {
+  Db: "C#", Eb: "D#", Gb: "F#", Ab: "G#", Bb: "A#",
+};
+
+export function chromaticIndex(key: string): number {
+  return CHROMATIC.indexOf(FLAT_TO_SHARP[key] ?? key);
+}
+
 // Mapping of relative keys: minor → relative major
 const RELATIVE_MAP: Record<string, string> = {
   "Am": "C",   "Em": "G",   "Bm": "D",   "F#m": "A",
