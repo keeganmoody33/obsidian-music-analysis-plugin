@@ -30,9 +30,9 @@ Detection is a **fast first draft you confirm**, not ground truth. The producer 
 
 ### Manual install
 
-1. Download the latest release assets: `main.js`, `manifest.json`, `styles.css`, `worker.js`, `essentia-wasm.web.wasm`
-2. Copy them into your vault at `.obsidian/plugins/obsidian-music-analysis/`
-3. Reload Obsidian and enable the plugin under **Settings → Community Plugins**
+1. From this checkout, run `npm ci` and `npm run build`.
+2. Copy **`dist/plugin/main.js`** and **`dist/plugin/manifest.json`** into your vault at `.obsidian/plugins/obsidian-music-analysis/`. The worker and WASM are embedded; use this build rather than the older test bundles.
+3. Reload Obsidian (1.5.7 or later), turn off Restricted Mode, and enable **Music Analysis** under **Settings → Community Plugins**.
 
 ---
 
@@ -49,7 +49,7 @@ Detection is a **fast first draft you confirm**, not ground truth. The producer 
 
 Right-click any audio file in the file explorer and choose **Analyze audio**.
 
-The plugin creates (or updates) a companion Markdown note at `<audio-file-path>.md` with analysis results in frontmatter and a `music-dashboard` code block.
+The plugin creates (or updates) a companion Markdown note at `<audio-file-path>.md` with analysis results in frontmatter and a `music-dashboard` code block. Reanalysis preserves written notes, other properties, and confirmed tempo and key.
 
 ### Confirm or correct analysis
 
@@ -198,7 +198,7 @@ All components use Obsidian CSS variables — no hardcoded colors. Override thes
 
 ## Supported Formats
 
-MP3 · WAV · FLAC · OGG · AIFF · M4A
+MP3 · WAV · FLAC · OGG · AIFF · M4A, subject to the codecs supported by your Obsidian version and platform.
 
 ---
 
@@ -233,7 +233,7 @@ npm run dev
 npm test
 ```
 
-Unit tests run in Node with essentia mocked (fast, deterministic). A separate Playwright smoke test runs real essentia in a Chromium context to verify the analysis pipeline against known ground-truth signals.
+Unit tests run in Node with essentia mocked. After building, run `node smoke/worker-run.mjs` to check the installed bundle's real WASM worker against known tempo and key fixtures without a DOM or network.
 
 ---
 

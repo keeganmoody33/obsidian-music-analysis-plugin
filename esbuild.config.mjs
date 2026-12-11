@@ -1,17 +1,8 @@
 import esbuild from "esbuild";
 import fs from "fs/promises";
-import path from "path";
 
-const production = process.argv[2] === "production";
-
-async function copyWasm() {
-  // Copy the WASM file to dist/ so the worker can embed it as base64
-  const wasmSource = "./node_modules/essentia.js/dist/essentia-wasm.web.wasm";
-  const wasmDest = "./dist/essentia-wasm.web.wasm";
-  await fs.mkdir("./dist", { recursive: true });
-  await fs.copyFile(wasmSource, wasmDest);
-  console.log("WASM copied to dist/");
-}
+const production = process.env.NODE_ENV === "production";
+const outputDir = "dist/plugin";
 
 const baseConfig = {
   bundle: true,
@@ -20,11 +11,11 @@ const baseConfig = {
   target: "es2020",
 };
 
-async function buildMain() {
+async function buildMain(workerSource) {
   await esbuild.build({
     ...baseConfig,
     entryPoints: ["src/main.ts"],
-    outfile: "dist/main.js",
+    outfile: `${outputDir}/main.js`,
     platform: "browser",
     format: "cjs",
     external: ["obsidian"],
@@ -32,35 +23,46 @@ async function buildMain() {
       "process.env.NODE_ENV": production ? '"production"' : '"development"',
     },
     sourcemap: production ? false : "inline",
+    plugins: [{
+      name: "inline-analysis-worker",
+      setup(build) {
+        build.onResolve({ filter: /^music-analysis-worker$/ }, ({ path }) => ({
+          path,
+          namespace: "analysis-worker",
+        }));
+        build.onLoad({ filter: /.*/, namespace: "analysis-worker" }, () => ({
+          contents: workerSource,
+          loader: "text",
+        }));
+      },
+    }],
   });
 }
 
 async function buildWorker() {
-  await esbuild.build({
+  const { outputFiles } = await esbuild.build({
     ...baseConfig,
     entryPoints: ["src/worker.ts"],
-    outfile: "dist/worker.js",
+    write: false,
     platform: "browser",
     format: "iife",
     define: {
       "process.env.NODE_ENV": production ? '"production"' : '"development"',
+      // Obsidian's Electron workers expose process, but Essentia must use its web path.
+      "process.versions.node": "undefined",
     },
-    sourcemap: production ? false : "inline",
-    // Bundle essentia JS API into the worker; WASM loaded separately
-    loader: {
-      ".wasm": "binary",
-    },
+    minify: production,
     alias: {
       fs: "./stubs/fs.js",
       path: "./stubs/path.js",
     },
   });
+  return outputFiles[0].text;
 }
 
 async function build() {
-  await copyWasm();
-  await buildMain();
-  await buildWorker();
+  await buildMain(await buildWorker());
+  await fs.copyFile("manifest.json", `${outputDir}/manifest.json`);
 }
 
 build().catch((err) => {

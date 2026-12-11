@@ -10,19 +10,7 @@
 //  .key-confirmed          — confirmed state flag
 //  .key-unconfirmed        — unconfirmed state flag
 
-const CHROMATIC = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-
-// Minor → relative major
-const RELATIVE_MAJOR: Record<string, string> = {
-  Am: "C", Em: "G", Bm: "D", "F#m": "A", "C#m": "E",
-  "G#m": "B", "D#m": "F#", "A#m": "C#", Dm: "F",
-  Gm: "Bb", Cm: "Eb", Fm: "Ab",
-};
-
-// Major → relative minor
-const RELATIVE_MINOR: Record<string, string> = Object.fromEntries(
-  Object.entries(RELATIVE_MAJOR).map(([k, v]) => [v, k]),
-);
+import { CHROMATIC, chromaticIndex, getRelativeKey } from "../key-formatter";
 
 export interface KeyControlCallbacks {
   onChange?: (key: string, scale: string) => void;
@@ -108,7 +96,7 @@ export class KeyControl {
     const existing = root.querySelector(".key-relative-row");
     if (existing) existing.remove();
 
-    const relative = this.computeRelative();
+    const relative = getRelativeKey(this.state.key, this.state.scale);
     if (!relative) return;
 
     const row = root.createDiv({ cls: "key-relative-row" });
@@ -142,7 +130,7 @@ export class KeyControl {
 
     const commit = () => {
       const parsed = this.parseKeyDisplay(input.value.trim());
-      if (CHROMATIC.includes(parsed.key)) {
+      if (chromaticIndex(parsed.key) !== -1) {
         this.state.key = parsed.key;
         this.state.scale = parsed.scale;
         this.refresh();
@@ -161,7 +149,7 @@ export class KeyControl {
   }
 
   private shiftSemitone(delta: number) {
-    const idx = CHROMATIC.indexOf(this.state.key);
+    const idx = chromaticIndex(this.state.key);
     if (idx === -1) return;
     const newIdx = (idx + delta + 12) % 12;
     this.state.key = CHROMATIC[newIdx];
@@ -176,24 +164,13 @@ export class KeyControl {
   }
 
   private jumpToRelative() {
-    const relative = this.computeRelative(true);
+    const relative = getRelativeKey(this.state.key, this.state.scale);
     if (relative) {
       const parsed = this.parseKeyDisplay(relative);
       this.state.key = parsed.key;
       this.state.scale = parsed.scale;
       this.refresh();
       this.callbacks.onChange?.(this.state.key, this.state.scale);
-    }
-  }
-
-  private computeRelative(forJump = false): string | undefined {
-    const display = this.formatKeyDisplay(this.state.key, this.state.scale);
-    if (this.state.scale === "minor") {
-      const rel = RELATIVE_MAJOR[display];
-      return rel || undefined;
-    } else {
-      const rel = RELATIVE_MINOR[display];
-      return rel || undefined;
     }
   }
 

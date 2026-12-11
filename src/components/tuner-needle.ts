@@ -11,9 +11,7 @@
 //  .mam-tuner-label-confirmed
 //  .mam-tuner-label-unconfirmed
 
-const CHROMATIC_ORDER = [
-  "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+import { CHROMATIC, chromaticIndex } from "../key-formatter";
 
 export interface TunerNeedleState {
   key: string;      // e.g. "C#"
@@ -37,7 +35,7 @@ export class TunerNeedle {
     const dial = this.container.createDiv({ cls: "mam-tuner-dial" });
 
     // Render position ticks for each chromatic note
-    CHROMATIC_ORDER.forEach((note, i) => {
+    CHROMATIC.forEach((note, i) => {
       const angle = (i / 12) * 360;
       const tick = dial.createDiv({ cls: "mam-tuner-tick" });
       // CSS transform handles positioning via transform: rotate(angle) translateY(radius)
@@ -88,7 +86,7 @@ export class TunerNeedle {
   }
 
   private setNeedleAngle(key: string): void {
-    const idx = CHROMATIC_ORDER.indexOf(key);
+    const idx = chromaticIndex(key);
     if (idx === -1) return;
     const angle = (idx / 12) * 360;
     if (this.needleEl) {

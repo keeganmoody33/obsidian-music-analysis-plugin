@@ -11,7 +11,7 @@
 //  .mam-btn-save            — Commit changes
 //  .mam-btn-cancel          — Discard changes
 
-import { Modal, App } from "obsidian";
+import { Modal, App, Notice } from "obsidian";
 import { BpmControl, BpmControlState } from "../components/bpm-control";
 import { KeyControl, KeyControlState } from "../components/key-control";
 
@@ -22,7 +22,7 @@ export interface ConfirmModalData {
 }
 
 export interface ConfirmModalCallbacks {
-  onSave: (data: { bpm: BpmControlState; key: KeyControlState }) => void;
+  onSave: (data: { bpm: BpmControlState; key: KeyControlState }) => Promise<void>;
   onCancel?: () => void;
 }
 
@@ -77,14 +77,20 @@ export class AnalysisConfirmModal extends Modal {
     const footer = contentEl.createDiv({ cls: "mam-modal-footer" });
 
     const btnSave = footer.createEl("button", { cls: "mam-btn-save mod-cta", text: "Save" });
-    btnSave.addEventListener("click", () => {
-      if (this.bpmControl && this.keyControl) {
-        this.callbacks.onSave({
+    btnSave.addEventListener("click", async () => {
+      if (!this.bpmControl || !this.keyControl) return;
+      btnSave.disabled = true;
+      try {
+        await this.callbacks.onSave({
           bpm: this.bpmControl.getState(),
           key: this.keyControl.getState(),
         });
+        this.close();
+      } catch (error) {
+        new Notice(`Could not save analysis: ${error instanceof Error ? error.message : String(error)}`);
+      } finally {
+        btnSave.disabled = false;
       }
-      this.close();
     });
 
     const btnCancel = footer.createEl("button", { cls: "mam-btn-cancel", text: "Cancel" });

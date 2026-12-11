@@ -1,38 +1,32 @@
 // main.ts — Obsidian plugin entry point (Slice 2: confirm-first UX)
 import { Plugin, Notice, TFile, TAbstractFile, MarkdownView, Menu } from "obsidian";
 import { sha256 } from "./sha256";
-import { injectFrontmatter } from "./yaml-injector";
-import { AnalysisResult } from "./analysis-engine";
+import { ANALYSIS_SAMPLE_RATE, decodeToMonoFloat32 } from "./audio-decoder";
+import workerSource from "music-analysis-worker";
+import type { WorkerRequest, WorkerResponse } from "./worker";
+import { injectAnalysisNote, injectFrontmatter } from "./yaml-injector";
+import type { AnalysisResult } from "./analysis-engine";
 import { AnalysisConfirmModal } from "./components/confirm-modal";
 import { BpmControlState } from "./components/bpm-control";
 import { KeyControlState } from "./components/key-control";
 import { MusicDashboardProcessor } from "./components/dashboard-processor";
-
-interface AnalysisCacheEntry {
-  hash: string;
-  result: AnalysisResult;
-  timestamp: number;
-}
-
-// In-memory cache for current session (vault-bound)
-const analysisCache = new Map<string, AnalysisCacheEntry>();
+import { parseDetectedKey } from "./key-formatter";
 
 export default class MusicAnalysisPlugin extends Plugin {
   private worker: Worker | null = null;
+  private workerRequestId = 0;
+  private unloaded = false;
+  private readonly analysisCache = new Map<string, AnalysisResult>();
+  private readonly pending = new Map<number, {
+    resolve: (result: AnalysisResult) => void;
+    reject: (error: Error) => void;
+  }>();
 
   async onload() {
-    console.log("[MusicAnalysis] Slice 3 loaded");
-
     this.addCommand({
       id: "analyze-audio",
       name: "Analyze audio (tempo, key, duration)",
       callback: () => this.runAnalysis(),
-    });
-
-    this.addCommand({
-      id: "confirm-analysis",
-      name: "Confirm analysis (open correction modal)",
-      callback: () => this.openConfirmModal(),
     });
 
     // Register `music-dashboard` code-block renderer
@@ -42,15 +36,17 @@ export default class MusicAnalysisPlugin extends Plugin {
         if (!f) throw new Error("File not found: " + path);
         return await this.app.vault.read(f);
       },
-      modifyFile: async (path: string, content: string) => {
+      processFile: async (path: string, update: (content: string) => string) => {
         const f = this.app.vault.getFileByPath(path);
         if (!f) throw new Error("File not found: " + path);
-        await this.app.vault.modify(f, content);
+        await this.app.vault.process(f, update);
       },
-      getFileByPath: (path: string) => {
-        const f = this.app.vault.getFileByPath(path);
-        return f ? { path: f.path } : null;
-      },
+    });
+
+    this.addCommand({
+      id: "confirm-analysis",
+      name: "Confirm analysis (open correction modal)",
+      callback: () => this.openConfirmModal(dashboardProcessor),
     });
 
     this.registerMarkdownCodeBlockProcessor(
@@ -78,8 +74,9 @@ export default class MusicAnalysisPlugin extends Plugin {
   }
 
   onunload() {
-    this.worker?.terminate();
-    this.worker = null;
+    this.unloaded = true;
+    this.stopWorker(new Error("Music Analysis was disabled"));
+    this.analysisCache.clear();
   }
 
   private async runAnalysis() {
@@ -99,38 +96,25 @@ export default class MusicAnalysisPlugin extends Plugin {
     try {
       const arrayBuf = await this.app.vault.readBinary(file);
       const hash = await sha256(arrayBuf);
-
       const notePath = `${file.path}.md`;
-      const cachedNoteFile = this.app.vault.getAbstractFileByPath(notePath);
-      const cacheKey = cachedNoteFile ? notePath : file.path;
-
-      const cached = analysisCache.get(cacheKey);
-      if (cached && cached.hash === hash) {
-        new Notice(`Cache hit: ${cached.result.tempo} BPM, ${cached.result.key}`);
-        await this.writeNote(notePath, cached.result, file.name);
-        await this.openNote(notePath);
-        return;
+      if (this.unloaded) return;
+      let result = this.analysisCache.get(hash);
+      if (!result) {
+        new Notice("Analyzing audio...");
+        const samples = await decodeToMonoFloat32(arrayBuf);
+        if (this.unloaded) return;
+        result = await this.analyzeInWorker(samples);
+        this.analysisCache.set(hash, result);
       }
 
-      new Notice("Analyzing audio...");
-
-      const result = await this.analyzeInWorker(arrayBuf, file.name);
-      if (result.error) {
-        new Notice(`Analysis failed: ${result.error}`);
-        return;
-      }
-
-      analysisCache.set(cacheKey, { hash, result, timestamp: Date.now() });
-
-      new Notice(
-        `Done: ${result.tempo} BPM${result.alternateTempo ? " (or " + result.alternateTempo + "?)" : ""}, ${result.key}`
-      );
-      await this.writeNote(notePath, result, file.name);
+      await this.writeNote(notePath, result, file.path);
       await this.openNote(notePath);
+      new Notice("Analysis note ready");
     } catch (err: any) {
+      if (this.unloaded) return;
       const message = err?.message || String(err);
       console.error("[MusicAnalysis] runAnalysisForFile error:", err);
-      new Notice(`Analysis error: ${message}`);
+      new Notice(`Analysis failed: ${message || "Could not decode or analyze this audio file"}`);
     }
   }
 
@@ -148,7 +132,7 @@ export default class MusicAnalysisPlugin extends Plugin {
    * Open the confirm modal for the currently open analysis note.
    * Parses existing frontmatter and lets the user edit tempo/key.
    */
-  private openConfirmModal() {
+  private openConfirmModal(dashboardProcessor: MusicDashboardProcessor) {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view) {
       new Notice("Open an analysis note first");
@@ -176,15 +160,8 @@ export default class MusicAnalysisPlugin extends Plugin {
       confirmed: fm.tempo_confirmed ?? false,
     };
 
-    const keyParts = String(fm.key || "").split(" / ");
-    const keyName = keyParts[0] || "";
-    const isMinor = keyName.endsWith("m");
-    const baseKey = isMinor ? keyName.slice(0, -1) : keyName;
-
     const keyState: KeyControlState = {
-      key: baseKey,
-      scale: isMinor ? "minor" : "major",
-      relativeKey: keyParts[1],
+      ...parseDetectedKey(String(fm.key ?? "")),
       confirmed: fm.key_confirmed ?? false,
     };
 
@@ -197,20 +174,19 @@ export default class MusicAnalysisPlugin extends Plugin {
       },
       {
         onSave: async (data) => {
-          const keyDisplay = data.key.scale === "minor"
-            ? `${data.key.key}m`
-            : data.key.key;
-
-          const updated = injectFrontmatter(await this.app.vault.read(file), {
+          const selectedKey = data.key.scale === "minor" ? `${data.key.key}m` : data.key.key;
+          const keyDisplay = selectedKey === String(fm.key ?? "").split(" / ")[0] && !data.key.confirmed
+            ? String(fm.key ?? "")
+            : selectedKey;
+          const updated = await this.app.vault.process(file, (raw) => injectFrontmatter(raw, {
             tempo: data.bpm.bpm,
             raw_tempo: data.bpm.rawBpm,
             alternate_tempo: data.bpm.alternateBpm,
             tempo_confirmed: data.bpm.confirmed,
             key: keyDisplay,
             key_confirmed: data.key.confirmed,
-          });
-
-          await this.app.vault.modify(file, updated);
+          }));
+          dashboardProcessor.refreshAfterCorrection(file.path, updated);
           new Notice("Analysis updated");
         },
       }
@@ -218,40 +194,50 @@ export default class MusicAnalysisPlugin extends Plugin {
   }
 
   private isAudioFile(file: TFile): boolean {
-    return /^(mp3|wav|flac|aif|ogg|m4a)$/i.test(file.extension);
+    return /^(mp3|wav|flac|aiff?|ogg|m4a)$/i.test(file.extension);
   }
 
-  private async analyzeInWorker(
-    audioBuffer: ArrayBuffer,
-    fileName: string,
-  ): Promise<AnalysisResult> {
-    if (!this.worker) {
-      // Read bundled worker source and instantiate from a blob URL.
-      // Obsidian's renderer blocks `new Worker(filePath)` because the
-      // app://<hash>/ path is cross-origin from app://obsidian.md.
-      // A blob: URL is same-origin, bypassing the SecurityError.
-      const workerPath = `${this.manifest.dir}/worker.js`;
-      const workerSource = await this.app.vault.adapter.read(workerPath);
-      const blob = new Blob([workerSource], { type: "application/javascript" });
-      const blobUrl = URL.createObjectURL(blob);
-      try {
-        this.worker = new Worker(blobUrl);
-      } finally {
-        // Revoke immediately — the Worker keeps an internal reference.
-        URL.revokeObjectURL(blobUrl);
-      }
+  private startWorker(): Worker {
+    // A blob keeps the worker same-origin with Obsidian's renderer.
+    const url = URL.createObjectURL(new Blob([workerSource], { type: "application/javascript" }));
+    let worker: Worker;
+    try {
+      worker = new Worker(url);
+    } finally {
+      URL.revokeObjectURL(url);
     }
 
+    worker.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+      const request = this.pending.get(data.id);
+      if (!request) return;
+      this.pending.delete(data.id);
+      if ("error" in data) request.reject(new Error(data.error));
+      else request.resolve(data.result);
+    };
+    worker.onerror = (event) => this.stopWorker(new Error(event.message || "Audio worker failed"));
+    worker.onmessageerror = () => this.stopWorker(new Error("Could not read the audio worker response"));
+    return worker;
+  }
+
+  private stopWorker(error: Error) {
+    this.worker?.terminate();
+    this.worker = null;
+    for (const request of this.pending.values()) request.reject(error);
+    this.pending.clear();
+  }
+
+  private async analyzeInWorker(samples: Float32Array): Promise<AnalysisResult> {
+    const worker = this.worker ??= this.startWorker();
+    const id = ++this.workerRequestId;
     return new Promise((resolve, reject) => {
-      const id = `${fileName}-${Date.now()}`;
-      const handler = (e: MessageEvent) => {
-        if (e.data.id !== id) return;
-        this.worker!.removeEventListener("message", handler);
-        if (e.data.type === "error") reject(new Error(e.data.error));
-        else resolve(e.data.result);
-      };
-      this.worker!.addEventListener("message", handler);
-      this.worker!.postMessage({ id, type: "analyze", audioBuffer });
+      this.pending.set(id, { resolve, reject });
+      try {
+        const request: WorkerRequest = { id, samples, sampleRate: ANALYSIS_SAMPLE_RATE };
+        worker.postMessage(request, [samples.buffer]);
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -259,10 +245,7 @@ export default class MusicAnalysisPlugin extends Plugin {
     const durationStr = this.formatDuration(result.duration);
     const keyDisplay = result.relativeKey ? `${result.key} / ${result.relativeKey}` : result.key;
 
-    // Body: auto-inject music-dashboard code block so the dashboard renders immediately
-    const body = "\n```music-dashboard\n```\n";
-
-    const content = injectFrontmatter(body, {
+    const addDraft = (content: string) => injectAnalysisNote(content, {
       audio_source: sourceFile,
       key: keyDisplay,
       key_confirmed: false,
@@ -275,9 +258,9 @@ export default class MusicAnalysisPlugin extends Plugin {
 
     const existing = this.app.vault.getFileByPath(path);
     if (existing) {
-      await this.app.vault.modify(existing, content);
+      await this.app.vault.process(existing, addDraft);
     } else {
-      await this.app.vault.create(path, content);
+      await this.app.vault.create(path, addDraft(""));
     }
   }
 

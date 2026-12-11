@@ -4,25 +4,43 @@
 import EssentiaExtractor from "essentia.js/dist/essentia.js-extractor.es.js";
 import { EssentiaWASM } from "essentia.js/dist/essentia-wasm.es.js";
 
-let _extractor: InstanceType<typeof EssentiaExtractor> | null = null;
-
 export interface EssentiaExtractorInstance {
-  version: string;
-  PercivalBpmEstimator: (signal: Float32Array) => { bpm: number };
-  KeyExtractor: (signal: Float32Array, profileType: string) => {
+  analyze(signal: Float32Array, profile: string, sampleRate: number): {
+    bpm: number;
     key: string;
     scale: string;
     strength: number;
   };
 }
 
-export async function getExtractorAsync(): Promise<EssentiaExtractorInstance> {
-  if (_extractor) return _extractor;
-  // EssentiaWASM is the initialized Emscripten module (not a factory)
-  _extractor = new EssentiaExtractor(EssentiaWASM, false) as unknown as EssentiaExtractorInstance;
-  return _extractor;
-}
+let extractorPromise: Promise<EssentiaExtractorInstance> | undefined;
 
-export function resetExtractor(): void {
-  _extractor = null;
+export function getExtractorAsync(): Promise<EssentiaExtractorInstance> {
+  extractorPromise ??= new Promise<void>((resolve, reject) => {
+    // The self-contained ES build supports workers and initializes asynchronously.
+    if (EssentiaWASM.calledRun) resolve();
+    else {
+      EssentiaWASM.onRuntimeInitialized = resolve;
+      EssentiaWASM.onAbort = (reason) => reject(new Error(String(reason)));
+    }
+  }).then((): EssentiaExtractorInstance => {
+    const extractor = new EssentiaExtractor(EssentiaWASM, false);
+    return {
+      analyze(samples, profile, sampleRate) {
+        const vector = extractor.arrayToVector(samples);
+        try {
+          const { bpm } = extractor.PercivalBpmEstimator(
+            vector, undefined, undefined, undefined, undefined, undefined, undefined, sampleRate,
+          );
+          const key = extractor.KeyExtractor(
+            vector, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profile, sampleRate,
+          );
+          return { bpm, ...key };
+        } finally {
+          vector.delete();
+        }
+      },
+    };
+  });
+  return extractorPromise;
 }

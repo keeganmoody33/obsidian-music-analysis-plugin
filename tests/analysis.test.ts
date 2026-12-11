@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { analyzeAudio, decodeToMonoFloat32 } from "../src/analysis-engine";
+import { analyzeAudio } from "../src/analysis-engine";
+import { decodeToMonoFloat32 } from "../src/audio-decoder";
 import { createMockExtractor } from "./mocks/essentia";
 import { sha256 } from "../src/sha256";
 import { injectFrontmatter } from "../src/yaml-injector";
+import { chromaticIndex, getRelativeKey, parseDetectedKey } from "../src/key-formatter";
 
 describe("Slice 1: decode → analyze pipeline", () => {
   it("decodeToMonoFloat32 throws if OfflineAudioContext unavailable", async () => {
@@ -15,14 +17,11 @@ describe("Slice 1: decode → analyze pipeline", () => {
 
   it("analyzeAudio returns error on extraction failure", async () => {
     const badExtractor = {
-      PercivalBpmEstimator: () => {
-        throw new Error("WASM not loaded");
-      },
-      KeyExtractor: () => {
+      analyze: () => {
         throw new Error("WASM not loaded");
       },
     };
-    const result = await analyzeAudio(new Float32Array(100), 44100, badExtractor as any);
+    const result = await analyzeAudio(new Float32Array(100), 44100, badExtractor);
     expect(result.error).toContain("WASM not loaded");
   });
 });
@@ -80,8 +79,21 @@ describe("Slice 1: tempo analysis", () => {
 });
 
 describe("Slice 1: key detection (edma profile)", () => {
+  it("uses the same semitone position for flat and sharp spellings", () => {
+    const { key, scale, relativeKey } = parseDetectedKey("Ebm / F#");
+    expect(scale).toBe("minor");
+    expect(relativeKey).toBe("F#");
+    expect(chromaticIndex(key)).toBe(chromaticIndex("D#"));
+  });
+
+  it("finds relative keys for either enharmonic spelling", () => {
+    expect(getRelativeKey("Eb", "minor")).toBe("F#");
+    expect(getRelativeKey("D#", "minor")).toBe("F#");
+    expect(getRelativeKey("Gb", "major")).toBe("D#m");
+  });
+
   it("returns key with scale and confidence", async () => {
-    const extractor = createMockExtractor({ key: "Dm", scale: "minor", strength: 0.7 });
+    const extractor = createMockExtractor({ key: "D", scale: "minor", strength: 0.7 });
     const mono = new Float32Array(100).fill(0.5);
     const result = await analyzeAudio(mono, 44100, extractor);
 
@@ -92,7 +104,7 @@ describe("Slice 1: key detection (edma profile)", () => {
 
   it("surfaces relative key when confidence is low (0.2–0.5 range)", async () => {
     // Cm torn with Eb = low ambiguity zone
-    const extractor = createMockExtractor({ key: "Cm", scale: "minor", strength: 0.35 });
+    const extractor = createMockExtractor({ key: "C", scale: "minor", strength: 0.35 });
     const mono = new Float32Array(100).fill(0.5);
     const result = await analyzeAudio(mono, 44100, extractor);
 
