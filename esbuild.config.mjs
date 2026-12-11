@@ -48,6 +48,8 @@ async function buildWorker() {
     format: "iife",
     define: {
       "process.env.NODE_ENV": production ? '"production"' : '"development"',
+      // Obsidian's Electron workers expose process, but Essentia must use its web path.
+      "process.versions.node": "undefined",
     },
     minify: production,
     alias: {

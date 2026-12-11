@@ -20,6 +20,7 @@ assert.ok(workerSource, "The install bundle must contain the analysis worker");
 // Exercise the shipped worker with WebAssembly but without a DOM or network.
 const scope = vm.createContext({
   console, URL, setTimeout, clearTimeout, atob,
+  process: { versions: { node: process.versions.node } },
   importScripts() { throw new Error("Unexpected external script"); },
   location: { href: "blob:analysis" },
 });
