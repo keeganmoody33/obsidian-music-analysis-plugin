@@ -12,7 +12,7 @@
 //  .mam-dashboard-tuner       — tuner gauge container
 //  .mam-dashboard-camelot     — Camelot wheel container
 
-import { MarkdownPostProcessorContext } from "obsidian";
+import { MarkdownRenderChild, type EventRef, type MarkdownPostProcessorContext } from "obsidian";
 import { BpmControl, BpmControlState, BpmControlCallbacks } from "./bpm-control";
 import { KeyControl, KeyControlState, KeyControlCallbacks } from "./key-control";
 import { StructureTimeline, StructureSegment } from "./structure-timeline";
@@ -42,6 +42,7 @@ export class MusicDashboardProcessor {
   private vaultActions: {
     readFile: (path: string) => Promise<string>;
     processFile: (path: string, update: (content: string) => string) => Promise<void>;
+    watchFile: (path: string, onChange: (raw: string) => void) => EventRef;
   };
 
   constructor(vaultActions: MusicDashboardProcessor["vaultActions"]) {
@@ -49,29 +50,41 @@ export class MusicDashboardProcessor {
   }
 
   async process(
-    source: string,
+    _source: string,
     el: HTMLElement,
     ctx: MarkdownPostProcessorContext,
   ): Promise<void> {
-    // source is ignored — the processor reads the parent note's frontmatter
     const container = el.createDiv({ cls: "mam-dashboard" });
-
-    // Resolve the source file
     const filePath = ctx.sourcePath;
+    let rendered: string | undefined;
+    const render = (raw: string) => {
+      let fm: DashboardFrontmatter | undefined;
+      try {
+        fm = this.parseFrontmatter(raw, filePath);
+      } catch {
+        // A missing or invalid frontmatter block has nothing to render.
+      }
+      const snapshot = JSON.stringify(fm ?? null);
+      if (rendered === snapshot) return;
+      rendered = snapshot;
+      container.empty();
+      if (fm) {
+        this.renderDashboard(container, fm, filePath);
+      } else {
+        container.createEl("p", {
+          cls: "mam-dashboard-empty",
+          text: "No music analysis data found in this note. Run \u201cAnalyze audio\u201d first.",
+        });
+      }
+    };
+    const child = new MarkdownRenderChild(container);
+    ctx.addChild(child);
+    child.registerEvent(this.vaultActions.watchFile(filePath, render));
+    const raw = await this.vaultActions.readFile(filePath).catch(() => "");
+    if (rendered === undefined) render(raw);
+  }
 
-    // Read frontmatter from the vault
-    let fm: DashboardFrontmatter;
-    try {
-      const raw = await this.vaultActions.readFile(filePath);
-      fm = this.parseFrontmatter(raw, filePath);
-    } catch {
-      container.createEl("p", {
-        cls: "mam-dashboard-empty",
-        text: "No music analysis data found in this note. Run \u201cAnalyze audio\u201d first.",
-      });
-      return;
-    }
-
+  private renderDashboard(container: HTMLElement, fm: DashboardFrontmatter, filePath: string): void {
     // ── Header ──
     const header = container.createDiv({ cls: "mam-dashboard-header" });
     header.createEl("h3", { text: fm.sourceFile.split("/").pop() || "Untitled" });

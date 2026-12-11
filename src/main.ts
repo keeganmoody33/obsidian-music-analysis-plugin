@@ -47,6 +47,9 @@ export default class MusicAnalysisPlugin extends Plugin {
         if (!f) throw new Error("File not found: " + path);
         await this.app.vault.process(f, update);
       },
+      watchFile: (path, onChange) => this.app.metadataCache.on("changed", (file, raw) => {
+        if (file.path === path) onChange(raw);
+      }),
     });
 
     this.registerMarkdownCodeBlockProcessor(
@@ -109,9 +112,7 @@ export default class MusicAnalysisPlugin extends Plugin {
 
       await this.writeNote(notePath, result, file.path);
       await this.openNote(notePath);
-      new Notice(
-        `Done: ${result.tempo} BPM${result.alternateTempo ? " (or " + result.alternateTempo + "?)" : ""}, ${result.key}`
-      );
+      new Notice("Analysis note ready");
     } catch (err: any) {
       if (this.unloaded) return;
       const message = err?.message || String(err);
