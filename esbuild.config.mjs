@@ -50,9 +50,6 @@ async function buildWorker() {
       "process.env.NODE_ENV": production ? '"production"' : '"development"',
     },
     minify: production,
-    loader: {
-      ".wasm": "binary",
-    },
     alias: {
       fs: "./stubs/fs.js",
       path: "./stubs/path.js",

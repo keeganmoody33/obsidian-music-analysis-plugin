@@ -233,7 +233,7 @@ npm run dev
 npm test
 ```
 
-Unit tests run in Node with essentia mocked (fast, deterministic). A separate Playwright smoke test runs real essentia in a Chromium context to verify the analysis pipeline against known ground-truth signals.
+Unit tests run in Node with essentia mocked. After building, run `node smoke/worker-run.mjs` to check the installed bundle's real WASM worker against known tempo and key fixtures without a DOM or network.
 
 ---
 

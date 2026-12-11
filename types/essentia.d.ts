@@ -22,13 +22,12 @@ declare module "essentia.js/dist/essentia.js-extractor.es.js" {
   }
 }
 
-declare module "essentia.js/dist/essentia-wasm.web.js" {
-  export default function initWasm(options: { wasmBinary: Uint8Array }): Promise<unknown>;
-}
-
-declare module "essentia.js/dist/essentia-wasm.web.wasm" {
-  const wasmBinary: Uint8Array;
-  export default wasmBinary;
+declare module "essentia.js/dist/essentia-wasm.es.js" {
+  export const EssentiaWASM: {
+    calledRun?: boolean;
+    onRuntimeInitialized?: () => void;
+    onAbort?: (reason: unknown) => void;
+  };
 }
 
 declare module "music-analysis-worker" {

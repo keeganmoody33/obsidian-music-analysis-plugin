@@ -2,8 +2,7 @@
 // Browser-only: instantiates in Web Worker (never on main thread).
 
 import EssentiaExtractor from "essentia.js/dist/essentia.js-extractor.es.js";
-import initWasm from "essentia.js/dist/essentia-wasm.web.js";
-import wasmBinary from "essentia.js/dist/essentia-wasm.web.wasm";
+import { EssentiaWASM } from "essentia.js/dist/essentia-wasm.es.js";
 
 export interface EssentiaExtractorInstance {
   analyze(signal: Float32Array, profile: string, sampleRate: number): {
@@ -17,8 +16,15 @@ export interface EssentiaExtractorInstance {
 let extractorPromise: Promise<EssentiaExtractorInstance> | undefined;
 
 export function getExtractorAsync(): Promise<EssentiaExtractorInstance> {
-  extractorPromise ??= initWasm({ wasmBinary }).then((wasm): EssentiaExtractorInstance => {
-    const extractor = new EssentiaExtractor(wasm, false);
+  extractorPromise ??= new Promise<void>((resolve, reject) => {
+    // The self-contained ES build supports workers and initializes asynchronously.
+    if (EssentiaWASM.calledRun) resolve();
+    else {
+      EssentiaWASM.onRuntimeInitialized = resolve;
+      EssentiaWASM.onAbort = (reason) => reject(new Error(String(reason)));
+    }
+  }).then((): EssentiaExtractorInstance => {
+    const extractor = new EssentiaExtractor(EssentiaWASM, false);
     return {
       analyze(samples, profile, sampleRate) {
         const vector = extractor.arrayToVector(samples);
@@ -35,9 +41,6 @@ export function getExtractorAsync(): Promise<EssentiaExtractorInstance> {
         }
       },
     };
-  }).catch((error) => {
-    extractorPromise = undefined;
-    throw error;
   });
   return extractorPromise;
 }
