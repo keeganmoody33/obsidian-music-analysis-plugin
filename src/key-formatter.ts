@@ -33,6 +33,18 @@ const RELATIVE_MAP_INV: Record<string, string> = Object.fromEntries(
   Object.entries(RELATIVE_MAP).map(([k, v]) => [v, k]),
 );
 
+export function getRelativeKey(note: string, scale: string): string | undefined {
+  const minor = scale === "minor";
+  const map = minor ? RELATIVE_MAP : RELATIVE_MAP_INV;
+  const display = minor ? `${note}m` : note;
+  if (map[display]) return map[display];
+  const pitch = chromaticIndex(note);
+  if (pitch === -1) return undefined;
+  return Object.entries(map).find(([key]) =>
+    chromaticIndex(key.replace(/m$/, "")) === pitch
+  )?.[1];
+}
+
 export function formatKey(
   key: string,
   scale: string,
@@ -46,11 +58,7 @@ export function formatKey(
   // Determine if torn between relative keys
   let relativeKey: string | undefined;
   if (confidence < 0.5 && confidence > 0.2) {
-    if (isMinor) {
-      relativeKey = RELATIVE_MAP[display];
-    } else {
-      relativeKey = RELATIVE_MAP_INV[display];
-    }
+    relativeKey = getRelativeKey(note, isMinor ? "minor" : "major");
   }
 
   // Penalize confidence if relative ambiguity is high

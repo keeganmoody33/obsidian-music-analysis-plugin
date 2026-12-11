@@ -6,7 +6,7 @@ import { decodeToMonoFloat32 } from "../src/audio-decoder";
 import { createMockExtractor } from "./mocks/essentia";
 import { sha256 } from "../src/sha256";
 import { injectFrontmatter } from "../src/yaml-injector";
-import { chromaticIndex, parseDetectedKey } from "../src/key-formatter";
+import { chromaticIndex, getRelativeKey, parseDetectedKey } from "../src/key-formatter";
 
 describe("Slice 1: decode → analyze pipeline", () => {
   it("decodeToMonoFloat32 throws if OfflineAudioContext unavailable", async () => {
@@ -84,6 +84,12 @@ describe("Slice 1: key detection (edma profile)", () => {
     expect(scale).toBe("minor");
     expect(relativeKey).toBe("F#");
     expect(chromaticIndex(key)).toBe(chromaticIndex("D#"));
+  });
+
+  it("finds relative keys for either enharmonic spelling", () => {
+    expect(getRelativeKey("Eb", "minor")).toBe("F#");
+    expect(getRelativeKey("D#", "minor")).toBe("F#");
+    expect(getRelativeKey("Gb", "major")).toBe("D#m");
   });
 
   it("returns key with scale and confidence", async () => {
