@@ -12,7 +12,7 @@
 //  .mam-dashboard-tuner       — tuner gauge container
 //  .mam-dashboard-camelot     — Camelot wheel container
 
-import { MarkdownRenderChild, type EventRef, type MarkdownPostProcessorContext } from "obsidian";
+import { Events, MarkdownRenderChild, type MarkdownPostProcessorContext } from "obsidian";
 import { BpmControl, BpmControlState, BpmControlCallbacks } from "./bpm-control";
 import { KeyControl, KeyControlState, KeyControlCallbacks } from "./key-control";
 import { StructureTimeline, StructureSegment } from "./structure-timeline";
@@ -39,14 +39,18 @@ export interface DashboardFrontmatter {
 }
 
 export class MusicDashboardProcessor {
+  private readonly corrections = new Events();
   private vaultActions: {
     readFile: (path: string) => Promise<string>;
     processFile: (path: string, update: (content: string) => string) => Promise<void>;
-    watchFile: (path: string, onChange: (raw: string) => void) => EventRef;
   };
 
   constructor(vaultActions: MusicDashboardProcessor["vaultActions"]) {
     this.vaultActions = vaultActions;
+  }
+
+  refreshAfterCorrection(path: string, raw: string): void {
+    this.corrections.trigger(path, raw);
   }
 
   async process(
@@ -79,7 +83,9 @@ export class MusicDashboardProcessor {
     };
     const child = new MarkdownRenderChild(container);
     ctx.addChild(child);
-    child.registerEvent(this.vaultActions.watchFile(filePath, render));
+    child.registerEvent(this.corrections.on(filePath, (raw) => {
+      if (typeof raw === "string") render(raw);
+    }));
     const raw = await this.vaultActions.readFile(filePath).catch(() => "");
     if (rendered === undefined) render(raw);
   }

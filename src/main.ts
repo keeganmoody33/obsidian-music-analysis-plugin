@@ -29,12 +29,6 @@ export default class MusicAnalysisPlugin extends Plugin {
       callback: () => this.runAnalysis(),
     });
 
-    this.addCommand({
-      id: "confirm-analysis",
-      name: "Confirm analysis (open correction modal)",
-      callback: () => this.openConfirmModal(),
-    });
-
     // Register `music-dashboard` code-block renderer
     const dashboardProcessor = new MusicDashboardProcessor({
       readFile: async (path: string) => {
@@ -47,9 +41,12 @@ export default class MusicAnalysisPlugin extends Plugin {
         if (!f) throw new Error("File not found: " + path);
         await this.app.vault.process(f, update);
       },
-      watchFile: (path, onChange) => this.app.metadataCache.on("changed", (file, raw) => {
-        if (file.path === path) onChange(raw);
-      }),
+    });
+
+    this.addCommand({
+      id: "confirm-analysis",
+      name: "Confirm analysis (open correction modal)",
+      callback: () => this.openConfirmModal(dashboardProcessor),
     });
 
     this.registerMarkdownCodeBlockProcessor(
@@ -135,7 +132,7 @@ export default class MusicAnalysisPlugin extends Plugin {
    * Open the confirm modal for the currently open analysis note.
    * Parses existing frontmatter and lets the user edit tempo/key.
    */
-  private openConfirmModal() {
+  private openConfirmModal(dashboardProcessor: MusicDashboardProcessor) {
     const view = this.app.workspace.getActiveViewOfType(MarkdownView);
     if (!view) {
       new Notice("Open an analysis note first");
@@ -181,7 +178,7 @@ export default class MusicAnalysisPlugin extends Plugin {
           const keyDisplay = selectedKey === String(fm.key ?? "").split(" / ")[0] && !data.key.confirmed
             ? String(fm.key ?? "")
             : selectedKey;
-          await this.app.vault.process(file, (raw) => injectFrontmatter(raw, {
+          const updated = await this.app.vault.process(file, (raw) => injectFrontmatter(raw, {
             tempo: data.bpm.bpm,
             raw_tempo: data.bpm.rawBpm,
             alternate_tempo: data.bpm.alternateBpm,
@@ -189,6 +186,7 @@ export default class MusicAnalysisPlugin extends Plugin {
             key: keyDisplay,
             key_confirmed: data.key.confirmed,
           }));
+          dashboardProcessor.refreshAfterCorrection(file.path, updated);
           new Notice("Analysis updated");
         },
       }
