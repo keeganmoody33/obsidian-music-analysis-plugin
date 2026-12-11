@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { injectFrontmatter, parseFrontmatter } from "../src/yaml-injector";
+import { injectAnalysisNote, injectFrontmatter, parseFrontmatter } from "../src/yaml-injector";
 
 describe("YAML round-trip: full-schema note survives write-back", () => {
   const fullNote = `---
@@ -159,8 +159,7 @@ Body
     const parsed = parseFrontmatter(result);
     expect(Array.isArray(parsed.structure)).toBe(true);
     expect(parsed.structure).toHaveLength(2);
-    expect(parsed.structure[0]).toMatchObject({ segment: "Intro" });
-    expect(parsed.structure[1]).toMatchObject({ segment: "Verse 1" });
+    expect(parsed.structure).toMatchObject([{ segment: "Intro" }, { segment: "Verse 1" }]);
   });
 
   it("preserves unknown keys (ADR-003 non-destructive)", () => {
@@ -179,5 +178,39 @@ Body
     expect(parsed.unknown_field).toBe("preserve me");
     expect(parsed.tempo).toBe(80);
     expect(parsed.key).toBe("Dm");
+  });
+});
+
+describe("analysis note creation and reanalysis", () => {
+  const draft = {
+    audio_source: "tracks/132.wav",
+    duration: "1:30",
+    tempo: 132,
+    tempo_confirmed: false,
+    key: "Dm",
+    key_confirmed: false,
+  };
+
+  it("creates one dashboard and writes an unconfirmed draft", () => {
+    const note = injectAnalysisNote("", draft);
+    expect(parseFrontmatter(note)).toEqual(draft);
+    expect(injectAnalysisNote(note, draft)).toBe(note);
+    expect(note.match(/```music-dashboard/g)).toHaveLength(1);
+  });
+
+  it("preserves confirmed values, user properties, comments and the exact body", () => {
+    const body = "\r\n  Indented prose\r\n\r\n```music-dashboard\r\n```\r\n";
+    const original = "---\r\n# My metadata\r\nartist: [A, B]\r\ntempo: 90\r\ntempo_confirmed: true\r\nkey: Em\r\nkey_confirmed: true\r\n---\r\n" + body;
+    const note = injectAnalysisNote(original, draft);
+    expect(note).toContain("# My metadata\r\n");
+    expect(note.endsWith(body)).toBe(true);
+    expect(parseFrontmatter(note)).toEqual({
+      ...draft, artist: ["A", "B"], tempo: 90, tempo_confirmed: true, key: "Em", key_confirmed: true,
+    });
+  });
+
+  it("refuses to overwrite malformed existing properties", () => {
+    expect(() => injectAnalysisNote("---\nartist: [unfinished\n---\nMy note\n", draft))
+      .toThrow("Fix the existing YAML frontmatter");
   });
 });

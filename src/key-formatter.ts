@@ -29,16 +29,17 @@ export function formatKey(
   rawConfidence: number,
 ): KeyResult {
   let confidence = rawConfidence;
-  const majorKey = key.replace("m", "");
+  const note = key.replace(/m$/, "");
   const isMinor = scale.toLowerCase() === "minor" || key.endsWith("m");
+  const display = isMinor ? `${note}m` : note;
 
   // Determine if torn between relative keys
   let relativeKey: string | undefined;
   if (confidence < 0.5 && confidence > 0.2) {
     if (isMinor) {
-      relativeKey = RELATIVE_MAP[key] || RELATIVE_MAP_INV[majorKey];
+      relativeKey = RELATIVE_MAP[display];
     } else {
-      relativeKey = RELATIVE_MAP_INV[key] || RELATIVE_MAP[majorKey + "m"];
+      relativeKey = RELATIVE_MAP_INV[display];
     }
   }
 
@@ -48,9 +49,19 @@ export function formatKey(
   }
 
   return {
-    key,
-    scale,
+    key: display,
+    scale: isMinor ? "minor" : "major",
     relativeKey,
     confidence: Math.round(confidence * 100) / 100,
+  };
+}
+
+export function parseDetectedKey(display: string) {
+  const [primary, relativeKey] = display.split(" / ");
+  const minor = primary.endsWith("m");
+  return {
+    key: minor ? primary.slice(0, -1) : primary,
+    scale: minor ? "minor" : "major",
+    relativeKey,
   };
 }

@@ -1,7 +1,7 @@
 // analysis-engine.ts — Audio analysis pipeline using essentia.js
 import { correctTempo } from "./tempo-correction";
-import { formatKey, KeyResult } from "./key-formatter";
-import { getExtractorAsync, EssentiaExtractorInstance } from "./essentia-factory";
+import { formatKey } from "./key-formatter";
+import type { EssentiaExtractorInstance } from "./essentia-factory";
 
 export interface AnalysisResult {
   tempo: number;
@@ -20,40 +20,6 @@ export interface AnalysisResult {
 }
 
 /**
- * Decode an ArrayBuffer of audio data to a mono Float32Array.
- * Uses Web Audio API offline context.
- */
-export async function decodeToMonoFloat32(
-  audioBuffer: ArrayBuffer,
-  sampleRate = 44100,
-): Promise<Float32Array> {
-  const OfflineAudioContext =
-    (globalThis as any).OfflineAudioContext || (globalThis as any).webkitOfflineAudioContext;
-
-  if (!OfflineAudioContext) {
-    throw new Error("OfflineAudioContext not available");
-  }
-
-  const ctx = new OfflineAudioContext(1, 1, sampleRate);
-  const audioBuf = await ctx.decodeAudioData(audioBuffer.slice(0));
-
-  const bufferedLen = audioBuf.length;
-  const channels = audioBuf.numberOfChannels;
-  const mono = new Float32Array(bufferedLen);
-
-  // Mix down to mono
-  for (let i = 0; i < bufferedLen; i++) {
-    let sum = 0;
-    for (let ch = 0; ch < channels; ch++) {
-      sum += audioBuf.getChannelData(ch)[i];
-    }
-    mono[i] = sum / channels;
-  }
-
-  return mono;
-}
-
-/**
  * Run full analysis on decoded mono audio.
  * Requires essentia.js extractor (lazy-loaded in browser; mocked in Node tests).
  */
@@ -63,17 +29,13 @@ export async function analyzeAudio(
   extractorOverride?: EssentiaExtractorInstance,
 ): Promise<AnalysisResult> {
   try {
-    const extractor = extractorOverride || (await getExtractorAsync());
+    const extractor = extractorOverride ?? await (await import("./essentia-factory")).getExtractorAsync();
     const duration = monoAudio.length / sampleRate;
 
-    // --- Tempo ---
-    const tempoResult = extractor.PercivalBpmEstimator(monoAudio);
-    const rawTempo = tempoResult.bpm;
+    const { bpm: rawTempo, ...keyResult } = extractor.analyze(monoAudio, "edma", sampleRate);
+    if (!Number.isFinite(rawTempo)) throw new Error("Could not estimate tempo");
     const corrected = correctTempo(rawTempo);
 
-    // --- Key ---
-    // edma profile (electronic-tuned) per build spec requirement 3
-    const keyResult = extractor.KeyExtractor(monoAudio, "edma");
     const formattedKey = formatKey(keyResult.key, keyResult.scale, keyResult.strength);
 
     // --- Confidence ---

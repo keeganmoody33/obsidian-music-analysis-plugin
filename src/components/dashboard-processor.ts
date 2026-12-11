@@ -18,7 +18,8 @@ import { KeyControl, KeyControlState, KeyControlCallbacks } from "./key-control"
 import { StructureTimeline, StructureSegment } from "./structure-timeline";
 import { TunerNeedle } from "./tuner-needle";
 import { CamelotWheel, keyNameToCamelot } from "./camelot-wheel";
-import { injectFrontmatter, parseFrontmatter } from "../yaml-injector";
+import { injectFrontmatter, parseFrontmatter, type AudioMetadata } from "../yaml-injector";
+import { parseDetectedKey } from "../key-formatter";
 
 export interface DashboardFrontmatter {
   sourceFile: string;          // active file path
@@ -40,8 +41,7 @@ export interface DashboardFrontmatter {
 export class MusicDashboardProcessor {
   private vaultActions: {
     readFile: (path: string) => Promise<string>;
-    modifyFile: (path: string, content: string) => Promise<void>;
-    getFileByPath: (path: string) => { path: string } | null;
+    processFile: (path: string, update: (content: string) => string) => Promise<void>;
   };
 
   constructor(vaultActions: MusicDashboardProcessor["vaultActions"]) {
@@ -99,8 +99,7 @@ export class MusicDashboardProcessor {
     controlsSection.createEl("h4", { cls: "mam-dashboard-section-label", text: "Controls" });
     const controlsArea = controlsSection.createDiv({ cls: "mam-dashboard-controls" });
 
-    const isMinor = fm.key.endsWith("m");
-    const baseKey = isMinor ? fm.key.slice(0, -1) : fm.key;
+    const detectedKey = parseDetectedKey(fm.key);
 
     const bpmState: BpmControlState = {
       bpm: fm.tempo,
@@ -109,17 +108,13 @@ export class MusicDashboardProcessor {
       confirmed: fm.tempo_confirmed,
     };
     const keyState: KeyControlState = {
-      key: baseKey,
-      scale: isMinor ? "minor" : "major",
-      relativeKey: undefined,
+      ...detectedKey,
       confirmed: fm.key_confirmed,
     };
 
-    const saveToFm = async (partial: Record<string, unknown>) => {
+    const saveToFm = async (partial: AudioMetadata) => {
       try {
-        const raw = await this.vaultActions.readFile(filePath);
-        const updated = injectFrontmatter(raw, partial as any);
-        await this.vaultActions.modifyFile(filePath, updated);
+        await this.vaultActions.processFile(filePath, (raw) => injectFrontmatter(raw, partial));
       } catch (e) {
         // Silent fail — vault writes are best-effort in dashboard
         console.warn("[MAM] Dashboard save failed:", e);
@@ -128,7 +123,7 @@ export class MusicDashboardProcessor {
 
     const bpmControl = new BpmControl(controlsArea, bpmState, {
       onChange: async (bpm) => {
-        await saveToFm({ tempo: bpm, tempo_confirmed: true });
+        await saveToFm({ tempo: bpm, alternate_tempo: bpmControl.getState().alternateBpm });
       },
       onConfirmed: async (confirmed) => {
         await saveToFm({ tempo_confirmed: confirmed });
@@ -139,7 +134,7 @@ export class MusicDashboardProcessor {
     const keyControl = new KeyControl(controlsArea, keyState, {
       onChange: async (key, scale) => {
         const display = scale === "minor" ? `${key}m` : key;
-        await saveToFm({ key: display, key_confirmed: true });
+        await saveToFm({ key: display });
       },
       onConfirmed: async (confirmed) => {
         await saveToFm({ key_confirmed: confirmed });
@@ -175,8 +170,8 @@ export class MusicDashboardProcessor {
     tunerSection.createEl("h4", { cls: "mam-dashboard-section-label", text: "Tuner" });
     const tunerContainer = tunerSection.createDiv({ cls: "mam-dashboard-tuner" });
     const tuner = new TunerNeedle(tunerContainer, {
-      key: baseKey,
-      scale: isMinor ? "minor" : "major",
+      key: detectedKey.key,
+      scale: detectedKey.scale,
       confirmed: fm.key_confirmed,
     });
     tuner.mount();
@@ -186,7 +181,7 @@ export class MusicDashboardProcessor {
     camelotSection.createEl("h4", { cls: "mam-dashboard-section-label", text: "Camelot" });
     const camelotContainer = camelotSection.createDiv({ cls: "mam-dashboard-camelot" });
     const camelot = new CamelotWheel(camelotContainer, {
-      current: keyNameToCamelot(baseKey, isMinor ? "minor" : "major"),
+      current: keyNameToCamelot(detectedKey.key, detectedKey.scale),
       onKeyClick: (_camelotKey, dvQuery) => this.handleCamelotClick(dvQuery),
     });
     camelot.mount();
@@ -205,7 +200,7 @@ export class MusicDashboardProcessor {
     }
 
     return {
-      sourceFile: sourcePath,
+      sourceFile: typeof fm.audio_source === "string" ? fm.audio_source : sourcePath,
       tempo: Number(fm.tempo ?? 0),
       raw_tempo: fm.raw_tempo ? Number(fm.raw_tempo) : undefined,
       alternate_tempo: fm.alternate_tempo ? Number(fm.alternate_tempo) : undefined,
